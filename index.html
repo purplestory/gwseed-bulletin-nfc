@@ -121,71 +121,30 @@
         </p>
     </div>
     <script>
-        // 기본 주보 페이지 URL
         const baseUrl = 'https://www.godswillseed.or.kr/bbs/board.php?bo_table=weekly';
-        
-        // 최신 주보 정보 가져오기
+        const link = document.querySelector('.manual-link');
+
         async function getLatestBulletin() {
-            let bulletinUrl = baseUrl;
-            
+            // 빌드된 버튼에도 두 저장본 중 최신 주보가 들어 있다.
+            const saved = new URL(link.href).searchParams.get('wr_id');
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 5000);
             try {
-                // 먼저 Vercel API 시도, 실패하면 GitHub raw 파일 직접 읽기
-                let response = await fetch('/api/get-latest');
-                console.log('Vercel API 응답 상태:', response.status, response.ok);
-                
-                // API가 HTML을 반환하면 (라우팅 문제) GitHub raw 파일 직접 읽기
-                if (!response.ok || response.headers.get('content-type')?.includes('text/html')) {
-                    console.warn('Vercel API 실패, GitHub raw 파일 직접 읽기');
-                    const githubRawUrl = 'https://raw.githubusercontent.com/purplestory/gwseed-bulletin-nfc/main/latest_bulletin.json';
-                    response = await fetch(githubRawUrl, {
-                        headers: {
-                            'Accept': 'application/json',
-                            'Cache-Control': 'no-cache'
-                        }
-                    });
-                }
-                
-                if (response.ok) {
-                    const data = await response.json();
-                    console.log('API 응답 데이터:', data);
-                    
-                    // 썸네일 이미지는 이미 HTML에서 thumbnail_2026.jpg로 설정되어 있음
-                    // 추가 처리 불필요
-                    
-                    // 완전한 URL을 반환하면 그것을 사용, 아니면 wr_id로 구성
-                    if (data.url && data.url.includes('wr_id=')) {
-                        bulletinUrl = data.url;
-                        console.log('받은 완전한 URL 사용:', bulletinUrl);
-                    } else if (data.wr_id) {
-                        // wr_id가 있으면 특정 주보로 리다이렉트
-                        bulletinUrl = `${baseUrl}&wr_id=${data.wr_id}`;
-                        console.log('wr_id로 구성한 URL:', bulletinUrl);
-                    } else {
-                        console.warn('wr_id가 없습니다. 주보 리스트 페이지로 이동합니다.');
-                    }
-                } else {
-                    console.error('API 응답 실패:', response.status, response.statusText);
+                const response = await fetch('/api/get-latest', { signal: controller.signal });
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                const { wr_id } = await response.json();
+                if (/^[1-9]\d{0,9}$/.test(wr_id) && Number(wr_id) > Number(saved)) {
+                    link.href = baseUrl + '&wr_id=' + wr_id;
                 }
             } catch (error) {
-                console.error('주보 정보 가져오기 실패, 주보 리스트 페이지로 이동:', error);
-                // API 실패 시에도 주보 리스트 페이지로 이동
+                console.warn('저장된 주보를 사용합니다.', error);
+            } finally {
+                clearTimeout(timer);
             }
-            
-            // 링크 업데이트
-            const linkElement = document.querySelector('.manual-link');
-            if (linkElement) {
-                linkElement.href = bulletinUrl;
-            }
-            
-            console.log('최종 리다이렉트 URL:', bulletinUrl);
-            
-            // 0.5초 후에 리다이렉트
-            setTimeout(function() {
-                window.location.href = bulletinUrl;
-            }, 500);
+
+            setTimeout(() => { window.location.href = link.href; }, 500);
         }
-        
-        // 페이지 로드 시 최신 주보 정보 가져오기
+
         getLatestBulletin();
     </script>
 </body>

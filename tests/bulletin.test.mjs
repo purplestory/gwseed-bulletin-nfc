@@ -32,3 +32,22 @@ test('a delayed update or old backup cannot replace a newer bulletin', () => {
   assert.equal(newest(special, older, { wr_id: '820' }).wr_id, '820');
   assert.equal(newest(undefined, { wr_id: 'x' }, older).wr_id, '818');
 });
+
+test('a failed live check is visible to Actions while NFC keeps its saved link', async t => {
+  const { default: handler } = await import('../api/get-latest.js');
+  const { readFileSync } = await import('node:fs');
+  const saved = JSON.parse(readFileSync('latest_bulletin.json'));
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const res = {
+    setHeader() {},
+    status(status) { this.code = status; return this; },
+    json(post) { this.post = post; },
+  };
+  await handler({ method: 'GET', query: { check: '1' } }, res);
+  assert.equal(res.code, 502);
+  await handler({ method: 'GET', query: {} }, res);
+  assert.equal(res.code, 200);
+  assert.equal(res.post.url, saved.url);
+});
