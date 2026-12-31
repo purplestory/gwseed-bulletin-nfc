@@ -1,4 +1,14 @@
 {
+  "regions": [
+    "icn1"
+  ],
+  "buildCommand": "node scripts/sync.mjs --build",
+  "outputDirectory": ".",
+  "functions": {
+    "api/get-latest.js": {
+      "includeFiles": "latest_bulletin.json"
+    }
+  },
   "rewrites": [
     {
       "source": "/((?!api/).*)",

@@ -1,65 +1,22 @@
-# NFC 주보 관리자 가이드
+# NFC 주보 자동 확인
 
-## 최신 주보 업데이트 방법
+[교회 주보 게시판](https://www.godswillseed.or.kr/bbs/board.php?bo_table=weekly)과 [NFC 연결 결과](https://gwseed-bulletin-nfc.vercel.app/api/get-latest)의 `wr_id`를 비교합니다.
 
-### 1. **자동 업데이트 (권장)**
-매주 일요일 오전 9시에 자동으로 최신 주보를 확인합니다.
-- Vercel Cron Jobs가 자동 실행
-- 별도 작업 불필요
+## 확인 일정
 
-### 2. **수동 업데이트 (필요시)**
+모든 시각은 한국 시간입니다. 시놀로지의 기존 주말 일정은 그대로 둡니다.
 
-#### 방법 1: 웹 브라우저에서 업데이트
-```
-https://gwseed-bulletin-nfc.vercel.app/update/733
-```
-- `733` 부분을 새로운 wr_id로 변경
-- 예: 최신 주보가 wr_id=733이면 `/update/733`
+- GitHub Actions가 토요일 15시와 18시에 확인합니다.
+- 매년 12월 24일, 25일, 30일, 31일에는 09시, 15시, 18시, 21시에 추가로 확인합니다.
+- 위 네 날짜에는 예약 실행이 늦어져도 NFC 접속 시 게시판을 함께 조회합니다. 같은 요청에는 Vercel에서 최대 5분간 저장한 응답을 쓸 수 있습니다.
 
-#### 방법 2: API 직접 호출
-```bash
-curl -X POST https://gwseed-bulletin-nfc.vercel.app/api/update-latest
-```
+## 동작과 복구
 
-### 3. **최신 주보 확인 방법**
+1. 시놀로지가 관리하는 `latest_bulletin.json`과 GitHub Actions가 관리하는 `backup_bulletin.json` 중 큰 게시물 번호를 사용합니다. 시놀로지와 백업 작업이 같은 파일에 쓰지 않도록 분리했습니다.
+2. Vercel 빌드에서만 정적 페이지와 JSON의 번호를 맞춥니다. 저장소의 `index.html`과 `latest_bulletin.json`에는 시놀로지가 마지막으로 확인한 번호가 남을 수 있습니다.
+3. 예약 작업은 서울 리전의 [실시간 조회](https://gwseed-bulletin-nfc.vercel.app/api/get-latest?check=1)를 사용합니다. 실패하면 게시판을 직접 확인합니다. 둘 다 실패하면 작업을 실패로 표시하고 기존 주보를 보존합니다.
+4. 필요하면 [Auto Update Latest Bulletin](https://github.com/purplestory/gwseed-bulletin-nfc/actions/workflows/auto-update.yml)에서 **Run workflow**를 선택하고 `main`에서 실행합니다. 저장된 번호보다 큰 주보가 있을 때만 백업을 커밋합니다.
 
-#### 교회 웹사이트에서 확인
-1. [교회 주보 게시판](https://www.godswillseed.or.kr/bbs/board.php?bo_table=weekly) 접속
-2. 가장 위쪽 게시물의 URL에서 `wr_id` 확인
-3. 예: `wr_id=733`이면 최신 주보
+## 로컬 검증
 
-#### 현재 설정 확인
-```
-https://gwseed-bulletin-nfc.vercel.app/health
-```
-
-## 주보 업데이트 절차
-
-### 매주 일요일 오전
-1. **교회 웹사이트 확인**
-   - 새로운 주보가 업로드되었는지 확인
-   - URL에서 `wr_id` 번호 확인
-
-2. **자동 업데이트 확인**
-   - NFC 태그로 테스트
-   - 최신 주보로 이동하는지 확인
-
-3. **수동 업데이트 (필요시)**
-   - 자동 업데이트가 실패한 경우
-   - `/update/{wr_id}` URL로 수동 업데이트
-
-## 문제 해결
-
-### NFC 태그가 리스트로만 이동하는 경우
-1. 최신 주보 URL 확인
-2. 수동 업데이트 실행
-3. 헬스 체크로 현재 설정 확인
-
-### 자동 업데이트가 실패하는 경우
-- 교회 웹사이트 보안 정책으로 인한 차단
-- 수동 업데이트 사용
-
-## 현재 설정
-- **최신 주보**: wr_id=732
-- **URL**: https://www.godswillseed.or.kr/bbs/board.php?bo_table=weekly&wr_id=732
-- **업데이트 시간**: 매주 일요일 오전 9시 
+Node.js 22 이상에서 `node --test tests/*.test.mjs`로 날짜와 게시물 선택을 검증합니다. `node scripts/sync.mjs --direct`는 교회 게시판을 직접 조회하며 더 새 글이 있을 때에만 로컬 백업을 갱신합니다. `--build`는 배포용 파일을 수정하므로 별도 빌드 디렉터리에서만 실행합니다.
