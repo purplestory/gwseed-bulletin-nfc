@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { nfcStore } from '../scripts/nfc-store.mjs';
 import { newest, isHolidayCheck, isSundayMorning, readBoard } from '../scripts/bulletin.mjs';
 
 const cacheSeconds = 300;
@@ -26,21 +27,40 @@ export default async function handler(req, res) {
     }
   }
 
-  const sources = [readSnapshot('latest_bulletin.json'), readSnapshot('backup_bulletin.json')];
   const now = new Date();
   const sundayMorning = isSundayMorning(now);
-  if (sundayMorning || isHolidayCheck(now)) sources.push(readBoard());
-  const results = await Promise.allSettled(sources);
+  const deadline = AbortSignal.timeout(4500);
+  const results = await Promise.allSettled([
+    readSnapshot('latest_bulletin.json'),
+    readSnapshot('backup_bulletin.json'),
+    nfcStore.read(AbortSignal.timeout(2000)),
+    sundayMorning || isHolidayCheck(now) ? readBoard() : null,
+  ]);
+  const [weekly, backup, shared, board] = results;
+  for (const [i, result] of results.entries()) {
+    if (result.status === 'rejected') {
+      console.warn('Bulletin read failed:', ['weekly', 'backup', 'storage', 'board'][i], result.reason?.name);
+    }
+  }
 
-  // 토요일 밤에 저장한 응답도 일요일 자정을 넘겨 사용하지 않는다.
-  if (sundayMorning || isSundayMorning(new Date(Date.now() + cacheSeconds * 1000))) {
+  // 토요일 밤의 응답이나 저장소 장애 때의 응답은 재사용하지 않는다.
+  if (sundayMorning || isSundayMorning(new Date(Date.now() + cacheSeconds * 1000)) ||
+      shared.status === 'rejected') {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
   }
 
-  for (const result of results) {
-    if (result.status === 'rejected') console.warn(result.reason.message);
-  }
   const local = JSON.parse(readFileSync('latest_bulletin.json', 'utf8'));
-  return res.status(200).json(newest(...results.map(r => r.value), local));
+  const saved = newest(shared.value?.post, weekly.value, backup.value, local);
+  let latest = newest(saved, board.value);
+  // 요청에서 받은 값은 저장하지 않는다. 교회 게시판이 직접 반환한 새 글만 저장한다.
+  if (sundayMorning && Number(board.value?.wr_id) > Number(saved.wr_id)) {
+    try {
+      latest = await nfcStore.save(board.value, shared.value, deadline);
+    } catch (error) {
+      // 저장소 장애 중에도 확인한 새 주보를 열고 다음 접속에서 다시 시도한다.
+      console.error('Sunday bulletin save failed:', board.value.wr_id, error.name);
+    }
+  }
+  return res.status(200).json(latest);
 }

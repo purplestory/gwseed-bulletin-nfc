@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { createBulletinStore, nfcStore } from '../scripts/nfc-store.mjs';
 import assert from 'node:assert/strict';
 import { board, isHolidayCheck, newest, parseBoard } from '../scripts/bulletin.mjs';
 
@@ -37,6 +38,7 @@ test('a failed live check is visible to Actions while NFC keeps its saved link',
   const { default: handler } = await import('../api/get-latest.js');
   const { readFileSync } = await import('node:fs');
   const saved = JSON.parse(readFileSync('latest_bulletin.json'));
+  t.mock.method(nfcStore, 'read', async () => { throw new Error('offline'); });
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
   t.mock.method(console, 'error', () => {});
   t.mock.method(console, 'warn', () => {});
@@ -59,6 +61,10 @@ test('Sunday morning NFC reads the board on every tap, including when a post app
   const start = Date.parse('2027-01-03T00:00:00+09:00');
   t.mock.timers.enable({ apis: ['Date'], now: start - 360000 });
   t.mock.method(console, 'warn', () => {});
+  const blob = memoryBlob();
+  const store = createBulletinStore('test', blob);
+  t.mock.method(nfcStore, 'read', store.read);
+  t.mock.method(nfcStore, 'save', store.save);
   let boardCalls = 0;
   let current = saved;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -93,11 +99,79 @@ test('Sunday morning NFC reads the board on every tap, including when a post app
   await tap(morning + 1000, current, 3, false);
   current = null;
   const noon = start + 12 * 3600000;
-  await tap(noon - 1, saved, 4, false);
-  await tap(noon, saved, 4, true);
+  await tap(noon - 1, saved + 1, 4, false);
+  await tap(noon, saved + 1, 4, true);
+  await tap(noon + 3 * 3600000, saved + 1, 4, true);
+  assert.equal(blob.writes, 1);
 
   // A holiday falling on Sunday still needs just one board request per tap.
   current = saved + 2;
   await tap(Date.parse('2028-12-24T08:30:00+09:00'), current, 5, false);
   await tap(Date.parse('2028-12-24T13:00:00+09:00'), current, 6, true);
+});
+
+function memoryBlob() {
+  let value;
+  let writes = 0;
+  return {
+    get writes() { return writes; },
+    async get(path, options) {
+      assert.equal(options.access, 'private');
+      assert.equal(options.useCache, false);
+      return value ? { blob: { etag: String(writes) }, stream: new Response(value).body } : null;
+    },
+    async put(path, body, options) {
+      assert.equal(options.access, 'private');
+      if (value && (!options.allowOverwrite || options.ifMatch !== String(writes))) {
+        throw new Error('Version changed');
+      }
+      writes++;
+      value = body;
+    },
+  };
+}
+
+test('competing taps cannot overwrite a higher post or save duplicate versions', async () => {
+  const blob = memoryBlob();
+  const store = createBulletinStore('test', blob);
+  const signal = AbortSignal.timeout(5000);
+  const post = wr_id => ({ wr_id, title: '주보', url: 'https://example.org/', visitor: 'ignored' });
+  await Promise.all([store.save(post('820'), null, signal), store.save(post('821'), null, signal)]);
+  const stale = await store.read(signal);
+  assert.equal(stale.post.wr_id, '821');
+  await store.save(post('823'), stale, signal);
+  const winner = await store.save(post('822'), stale, signal);
+  assert.equal(winner.wr_id, '823');
+  assert.equal(winner.url, board + '&wr_id=823');
+  assert.equal('visitor' in winner, false);
+  const count = blob.writes;
+  await store.save(post('823'), await store.read(signal), signal);
+  assert.equal(blob.writes, count);
+});
+
+test('failed saves do not block redirection and the next tap retries', async t => {
+  const { default: handler } = await import('../api/get-latest.js');
+  const { readFileSync } = await import('node:fs');
+  const id = Number(JSON.parse(readFileSync('latest_bulletin.json')).wr_id) + 1;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-03T10:00:00+09:00') });
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(globalThis, 'fetch', async url => url === board
+    ? new Response('<a href="' + board + '&wr_id=' + id + '">주보</a>')
+    : Response.json({ wr_id: String(id - 1) }));
+  const blob = memoryBlob();
+  const save = blob.put;
+  blob.put = async () => { throw new Error('offline'); };
+  const store = createBulletinStore('test', blob);
+  t.mock.method(nfcStore, 'read', store.read);
+  t.mock.method(nfcStore, 'save', store.save);
+  const tap = () => handler({ method: 'GET', query: { wr_id: '999999' } }, {
+    setHeader() {}, status(code) { assert.equal(code, 200); return this; }, json(post) { return post; },
+  });
+  assert.equal((await tap()).wr_id, String(id));
+  assert.equal(blob.writes, 0);
+  blob.put = save;
+  assert.equal((await tap()).wr_id, String(id));
+  assert.equal(blob.writes, 1);
+  await tap();
+  assert.equal(blob.writes, 1);
 });
