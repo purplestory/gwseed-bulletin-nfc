@@ -4,6 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>높은뜻씨앗이되어교회 주보</title>
+    <script>
+        // 주보를 실제로 연 경우만 집계한다. 링크의 쿼리와 해시는 보내지 않는다.
+        if (location.pathname === '/' || location.pathname === '/index.html') {
+            window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+            window.va('beforeSend', event => ({ ...event, url: location.origin + '/' }));
+            const analytics = document.createElement('script');
+            analytics.src = '/_vercel/insights/script.js';
+            analytics.async = true;
+            document.head.appendChild(analytics);
+        }
+    </script>
     <link rel="preload" href="assets/static_thumbnail.jpg" as="image">
     <!-- <meta http-equiv="refresh" content="1.5; url=https://www.godswillseed.or.kr/bbs/board.php?bo_table=weekly&wr_id=818"> -->
     <style>
