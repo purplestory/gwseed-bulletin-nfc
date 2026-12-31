@@ -51,3 +51,53 @@ test('a failed live check is visible to Actions while NFC keeps its saved link',
   assert.equal(res.code, 200);
   assert.equal(res.post.url, saved.url);
 });
+
+test('Sunday morning NFC reads the board on every tap, including when a post appears between taps', async t => {
+  const { default: handler } = await import('../api/get-latest.js');
+  const { readFileSync } = await import('node:fs');
+  const saved = Number(JSON.parse(readFileSync('latest_bulletin.json')).wr_id);
+  const start = Date.parse('2027-01-03T00:00:00+09:00');
+  t.mock.timers.enable({ apis: ['Date'], now: start - 360000 });
+  t.mock.method(console, 'warn', () => {});
+  let boardCalls = 0;
+  let current = saved;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url !== board) return Response.json({ wr_id: String(saved) });
+    boardCalls++;
+    assert.equal(options.cache, 'no-store');
+    if (!current) throw new Error('Board unavailable');
+    return new Response('<a href="' + board + '&amp;wr_id=' + current + '">주보</a>');
+  });
+
+  async function tap(time, expectedId, calls, cached) {
+    t.mock.timers.setTime(time);
+    const headers = {};
+    const res = {
+      setHeader(key, value) { headers[key] = value; },
+      status(code) { assert.equal(code, 200); return this; },
+      json(value) { return value; },
+    };
+    const post = await handler({ method: 'GET', query: {} }, res);
+    assert.equal(post.url, board + '&wr_id=' + expectedId);
+    assert.equal(boardCalls, calls);
+    assert.equal(headers['Vercel-CDN-Cache-Control'], cached ? 's-maxage=300' : 'no-store');
+    if (!cached) assert.equal(headers['Cache-Control'], 'no-store');
+  }
+
+  await tap(start - 360000, saved, 0, true);
+  await tap(start - 1, saved, 0, false);
+  await tap(start, saved, 1, false);
+  const morning = start + 9 * 3600000;
+  await tap(morning, saved, 2, false);
+  current++;
+  await tap(morning + 1000, current, 3, false);
+  current = null;
+  const noon = start + 12 * 3600000;
+  await tap(noon - 1, saved, 4, false);
+  await tap(noon, saved, 4, true);
+
+  // A holiday falling on Sunday still needs just one board request per tap.
+  current = saved + 2;
+  await tap(Date.parse('2028-12-24T08:30:00+09:00'), current, 5, false);
+  await tap(Date.parse('2028-12-24T13:00:00+09:00'), current, 6, true);
+});

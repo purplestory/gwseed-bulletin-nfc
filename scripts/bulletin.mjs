@@ -1,7 +1,16 @@
 export const board = 'https://www.godswillseed.or.kr/bbs/board.php?bo_table=weekly';
 
+function koreanTime(now) {
+  return new Date(now.getTime() + 9 * 3600_000);
+}
+
+export function isSundayMorning(now) {
+  const kst = koreanTime(now);
+  return kst.getUTCDay() === 0 && kst.getUTCHours() < 12;
+}
+
 export function isHolidayCheck(now) {
-  const kst = new Date(now.getTime() + 9 * 3600_000);
+  const kst = koreanTime(now);
   return kst.getUTCMonth() === 11 && [24, 25, 30, 31].includes(kst.getUTCDate());
 }
 
@@ -32,7 +41,7 @@ export function parseBoard(html, now = new Date()) {
 }
 
 export async function readBoard() {
-  const res = await fetch(board, { signal: AbortSignal.timeout(3500), redirect: 'error' });
+  const res = await fetch(board, { cache: 'no-store', signal: AbortSignal.timeout(3500), redirect: 'error' });
   if (!res.ok) throw new Error('Bulletin board HTTP ' + res.status);
   return parseBoard(await res.text());
 }
