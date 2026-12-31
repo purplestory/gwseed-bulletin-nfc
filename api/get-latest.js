@@ -4,6 +4,10 @@ import { newest, isHolidayCheck, isSundayMorning, readBoard } from '../scripts/b
 
 const cacheSeconds = 300;
 
+function shouldCheckBoard(now) {
+  return isSundayMorning(now) || isHolidayCheck(now);
+}
+
 async function readSnapshot(name) {
   const url = 'https://raw.githubusercontent.com/purplestory/gwseed-bulletin-nfc/main/' + name;
   const res = await fetch(url, { signal: AbortSignal.timeout(2200), redirect: 'error' });
@@ -27,14 +31,13 @@ export default async function handler(req, res) {
     }
   }
 
-  const now = new Date();
-  const sundayMorning = isSundayMorning(now);
+  const checkBoard = shouldCheckBoard(new Date());
   const deadline = AbortSignal.timeout(4500);
   const results = await Promise.allSettled([
     readSnapshot('latest_bulletin.json'),
     readSnapshot('backup_bulletin.json'),
     nfcStore.read(AbortSignal.timeout(2000)),
-    sundayMorning || isHolidayCheck(now) ? readBoard() : null,
+    checkBoard ? readBoard() : null,
   ]);
   const [weekly, backup, shared, board] = results;
   for (const [i, result] of results.entries()) {
@@ -43,8 +46,8 @@ export default async function handler(req, res) {
     }
   }
 
-  // 토요일 밤의 응답이나 저장소 장애 때의 응답은 재사용하지 않는다.
-  if (sundayMorning || isSundayMorning(new Date(Date.now() + cacheSeconds * 1000)) ||
+  // 실시간 확인 기간이 시작되면 이전 응답이 남아 있지 않도록 한다.
+  if (checkBoard || shouldCheckBoard(new Date(Date.now() + cacheSeconds * 1000)) ||
       shared.status === 'rejected') {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
@@ -54,12 +57,12 @@ export default async function handler(req, res) {
   const saved = newest(shared.value?.post, weekly.value, backup.value, local);
   let latest = newest(saved, board.value);
   // 요청에서 받은 값은 저장하지 않는다. 교회 게시판이 직접 반환한 새 글만 저장한다.
-  if (sundayMorning && Number(board.value?.wr_id) > Number(saved.wr_id)) {
+  if (checkBoard && Number(board.value?.wr_id) > Number(saved.wr_id)) {
     try {
       latest = await nfcStore.save(board.value, shared.value, deadline);
     } catch (error) {
       // 저장소 장애 중에도 확인한 새 주보를 열고 다음 접속에서 다시 시도한다.
-      console.error('Sunday bulletin save failed:', board.value.wr_id, error.name);
+      console.error('NFC bulletin save failed:', board.value.wr_id, error.name);
     }
   }
   return res.status(200).json(latest);

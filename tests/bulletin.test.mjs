@@ -54,11 +54,10 @@ test('a failed live check is visible to Actions while NFC keeps its saved link',
   assert.equal(res.post.url, saved.url);
 });
 
-test('Sunday morning NFC reads the board on every tap, including when a post appears between taps', async t => {
+async function setupTaps(t, start) {
   const { default: handler } = await import('../api/get-latest.js');
   const { readFileSync } = await import('node:fs');
   const saved = Number(JSON.parse(readFileSync('latest_bulletin.json')).wr_id);
-  const start = Date.parse('2027-01-03T00:00:00+09:00');
   t.mock.timers.enable({ apis: ['Date'], now: start - 360000 });
   t.mock.method(console, 'warn', () => {});
   const blob = memoryBlob();
@@ -66,13 +65,13 @@ test('Sunday morning NFC reads the board on every tap, including when a post app
   t.mock.method(nfcStore, 'read', store.read);
   t.mock.method(nfcStore, 'save', store.save);
   let boardCalls = 0;
-  let current = saved;
+  const site = { current: saved };
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url !== board) return Response.json({ wr_id: String(saved) });
     boardCalls++;
     assert.equal(options.cache, 'no-store');
-    if (!current) throw new Error('Board unavailable');
-    return new Response('<a href="' + board + '&amp;wr_id=' + current + '">주보</a>');
+    if (!site.current) throw new Error('Board unavailable');
+    return new Response('<a href="' + board + '&amp;wr_id=' + site.current + '">주보</a>');
   });
 
   async function tap(time, expectedId, calls, cached) {
@@ -90,14 +89,20 @@ test('Sunday morning NFC reads the board on every tap, including when a post app
     if (!cached) assert.equal(headers['Cache-Control'], 'no-store');
   }
 
+  return { tap, saved, site, blob };
+}
+
+test('Sunday morning NFC reads the board on every tap, including when a post appears between taps', async t => {
+  const start = Date.parse('2027-01-03T00:00:00+09:00');
+  const { tap, saved, site, blob } = await setupTaps(t, start);
   await tap(start - 360000, saved, 0, true);
   await tap(start - 1, saved, 0, false);
   await tap(start, saved, 1, false);
   const morning = start + 9 * 3600000;
   await tap(morning, saved, 2, false);
-  current++;
-  await tap(morning + 1000, current, 3, false);
-  current = null;
+  site.current++;
+  await tap(morning + 1000, site.current, 3, false);
+  site.current = null;
   const noon = start + 12 * 3600000;
   await tap(noon - 1, saved + 1, 4, false);
   await tap(noon, saved + 1, 4, true);
@@ -105,10 +110,34 @@ test('Sunday morning NFC reads the board on every tap, including when a post app
   assert.equal(blob.writes, 1);
 
   // A holiday falling on Sunday still needs just one board request per tap.
-  current = saved + 2;
-  await tap(Date.parse('2028-12-24T08:30:00+09:00'), current, 5, false);
-  await tap(Date.parse('2028-12-24T13:00:00+09:00'), current, 6, true);
+  site.current = saved + 2;
+  await tap(Date.parse('2028-12-24T08:30:00+09:00'), site.current, 5, false);
+  assert.equal(blob.writes, 2);
+  site.current++;
+  await tap(Date.parse('2028-12-24T13:00:00+09:00'), site.current, 6, false);
+  assert.equal(blob.writes, 3);
 });
+
+for (const firstDay of [24, 30]) {
+  test('NFC saves both days starting December ' + firstDay + ' KST and retains the post after midnight', async t => {
+    const start = Date.parse('2026-12-' + firstDay + 'T00:00:00+09:00');
+    const day = 86400000;
+    const { tap, saved, site, blob } = await setupTaps(t, start);
+    await tap(start - 360000, saved, 0, true);
+    await tap(start - 1, saved, 0, false);
+    site.current++;
+    await tap(start, site.current, 1, false);
+    await tap(start + day - 1, site.current, 2, false);
+    assert.equal(blob.writes, 1);
+    site.current = null;
+    await tap(start + day, saved + 1, 3, false);
+    site.current = saved + 2;
+    await tap(start + 2 * day - 1, site.current, 4, false);
+    assert.equal(blob.writes, 2);
+    await tap(start + 2 * day, saved + 2, 4, true);
+    assert.equal(blob.writes, 2);
+  });
+}
 
 function memoryBlob() {
   let value;
