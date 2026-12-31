@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { nfcStore } from '../scripts/nfc-store.mjs';
-import { newest, isHolidayCheck, isSundayMorning, readBoard } from '../scripts/bulletin.mjs';
+import { newest, isHolidayCheck, isWeekendCheck, readBoard } from '../scripts/bulletin.mjs';
 
 const cacheSeconds = 300;
 
 function shouldCheckBoard(now) {
-  return isSundayMorning(now) || isHolidayCheck(now);
+  return isWeekendCheck(now) || isHolidayCheck(now);
 }
 
 async function readSnapshot(name) {

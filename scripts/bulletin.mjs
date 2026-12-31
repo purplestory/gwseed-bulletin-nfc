@@ -4,9 +4,10 @@ function koreanTime(now) {
   return new Date(now.getTime() + 9 * 3600_000);
 }
 
-export function isSundayMorning(now) {
+export function isWeekendCheck(now) {
   const kst = koreanTime(now);
-  return kst.getUTCDay() === 0 && kst.getUTCHours() < 12;
+  const day = kst.getUTCDay();
+  return day === 6 || (day === 0 && kst.getUTCHours() < 12);
 }
 
 export function isHolidayCheck(now) {

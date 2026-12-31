@@ -92,11 +92,27 @@ async function setupTaps(t, start) {
   return { tap, saved, site, blob };
 }
 
-test('Sunday morning NFC reads the board on every tap, including when a post appears between taps', async t => {
-  const start = Date.parse('2027-01-03T00:00:00+09:00');
+test('Saturday taps save new posts from midnight through the last second and keep them on Sunday', async t => {
+  const start = Date.parse('2027-01-02T00:00:00+09:00');
+  const sunday = start + 86400000;
   const { tap, saved, site, blob } = await setupTaps(t, start);
   await tap(start - 360000, saved, 0, true);
   await tap(start - 1, saved, 0, false);
+  site.current++;
+  await tap(start, site.current, 1, false);
+  await tap(start + 12 * 3600000, site.current, 2, false);
+  assert.equal(blob.writes, 1);
+  site.current++;
+  await tap(sunday - 1, site.current, 3, false);
+  site.current = saved;
+  await tap(sunday, saved + 2, 4, false);
+  await tap(sunday + 14 * 3600000, saved + 2, 4, true);
+  assert.equal(blob.writes, 2);
+});
+
+test('Sunday morning NFC reads the board on every tap, including when a post appears between taps', async t => {
+  const start = Date.parse('2027-01-03T00:00:00+09:00');
+  const { tap, saved, site, blob } = await setupTaps(t, start);
   await tap(start, saved, 1, false);
   const morning = start + 9 * 3600000;
   await tap(morning, saved, 2, false);
@@ -134,7 +150,9 @@ for (const firstDay of [24, 30]) {
     site.current = saved + 2;
     await tap(start + 2 * day - 1, site.current, 4, false);
     assert.equal(blob.writes, 2);
-    await tap(start + 2 * day, saved + 2, 4, true);
+    // December 26, 2026 is a Saturday, while January 1, 2027 is a Friday.
+    const saturday = firstDay === 24;
+    await tap(start + 2 * day, saved + 2, saturday ? 5 : 4, !saturday);
     assert.equal(blob.writes, 2);
   });
 }
